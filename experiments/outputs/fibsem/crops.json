@@ -1,0 +1,42 @@
+{
+  "dataset": "jrc_hela-2",
+  "volume_url": "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.n5/em/fibsem-uint16",
+  "citation": "Heinrich et al. 2021, Nature 599:141-146, doi:10.1038/s41586-021-03977-3",
+  "portal": "https://openorganelle.janelia.org",
+  "crops": {
+    "hela_A_cyto": {
+      "level": "s1",
+      "z": 1592,
+      "x0": 400,
+      "x1": 1168,
+      "y0": 0,
+      "y1": 768,
+      "shape_yx": [
+        768,
+        768
+      ],
+      "pixel_size_nm_xyz": [
+        8.0,
+        8.0,
+        10.48
+      ]
+    },
+    "hela_B_nucleus": {
+      "level": "s1",
+      "z": 1592,
+      "x0": 2240,
+      "x1": 3008,
+      "y0": 0,
+      "y1": 768,
+      "shape_yx": [
+        768,
+        768
+      ],
+      "pixel_size_nm_xyz": [
+        8.0,
+        8.0,
+        10.48
+      ]
+    }
+  }
+}

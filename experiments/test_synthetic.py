@@ -20,7 +20,7 @@ from matplotlib.patches import Rectangle
 import numpy as np
 import pandas as pd
 from scipy import ndimage
-from skimage import data
+import tifffile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -40,15 +40,24 @@ plt.rcParams.update({
 })
 
 
+# Base image: "static" - i.i.d. Gaussian white noise, same size as the FIB-SEM crops
+# (fetch_fibsem.CROPS are 768 x 768). Stored as 8-bit like a camera frame, clipped to 1..255:
+# no zero pixels, so the curtaining scorer's valid mask (img > 0) keeps the full frame, and
+# intensities stay non-negative for the Michelson / staining contrast definitions.
+NOISE_SHAPE = (768, 768)
+NOISE_MEAN, NOISE_STD = 128.0, 32.0    # clipping at 1 / 255 is ~4 std out: negligible
+NOISE_SEED = 2026                      # separate from the stripe SEEDS below
+
+
+def noise_uint8():
+    rng = np.random.default_rng(NOISE_SEED)
+    img = rng.normal(NOISE_MEAN, NOISE_STD, NOISE_SHAPE)
+    return np.clip(np.rint(img), 1, 255).astype(np.uint8)
+
+
 def base_image():
-    """skimage cell() as float64. It has a handful of exact-zero pixels, which the curtaining
-    scorer would treat as background (valid_mask: img > 0); a +1 offset keeps the full frame
-    valid. Offsets do not change any score used here except the contrast metrics, which use
-    this same base for every k."""
-    img = data.cell().astype(np.float64)
-    if (img <= 0).any():
-        img = img + 1.0
-    return img
+    """The static-noise base image as float64."""
+    return noise_uint8().astype(np.float64)
 
 
 # =========================================================================================
@@ -60,13 +69,14 @@ STRIPE_SIGMA_PX = 3.0                  # x-smoothing of the per-column noise -> 
 TAPER_PX = 24
 CURTAIN_SCORES = ["wedge_energy_ratio", "mean_curtain_fraction", "curtain_area_pct",
                   "curtaining_std"]
+AREA_FLOOR_TOL = 0.01                  # % of valid px (~60 px of 768x768) - see the test
 
 
 def patch_bounds(shape):
-    """Curtained patch: top 60 % of rows (curtains start at the milling edge), middle 50 % of
-    columns."""
+    """Curtained patch: centred, middle 60 % of rows x middle 50 % of columns (30 % of the
+    frame). Away from the image borders; the taper fades the field to zero at the patch edges."""
     ny, nx = shape
-    return 0, int(0.6 * ny), int(0.25 * nx), int(0.75 * nx)
+    return int(0.2 * ny), int(0.8 * ny), int(0.25 * nx), int(0.75 * nx)
 
 
 def _taper(n, ramp):
@@ -127,6 +137,17 @@ def test_curtaining_increases_with_amplitude():
         g = g.sort_values("amplitude")
         for score in CURTAIN_SCORES:
             vals = g[score].to_numpy()
+            if score == "curtain_area_pct":
+                # RELAXED (finding, not retuned): on static noise the area sits at ~0.005 %
+                # (~30 px) with no curtains, and amp 0.02 (stripe std ~2.6 vs noise std 32)
+                # is too faint to push any pixel over the 0.35 threshold, so the first step
+                # can wobble by a few pixels either way. Require: no drop larger than
+                # AREA_FLOOR_TOL percentage points, strict increase from amp 0.05 on.
+                assert np.all(np.diff(vals) > -AREA_FLOOR_TOL), (
+                    f"{score} dropped for seed {seed}: {np.round(vals, 4)}")
+                assert np.all(np.diff(vals[1:]) > 0), (
+                    f"{score} not increasing above the floor for seed {seed}: {np.round(vals, 4)}")
+                continue
             assert np.all(np.diff(vals) > 0), (
                 f"{score} not strictly increasing for seed {seed}: {np.round(vals, 4)}")
 
@@ -153,8 +174,8 @@ def test_sharpness_drops_with_blur():
 # =========================================================================================
 # Contrast
 # =========================================================================================
-# Contrast is scaled about the mean: mean + k*(img - mean). cell() has mean ~69 and min ~1,
-# so any k > 1 drives pixels negative (k=1.5 -> min ~ -32), which breaks the Michelson and
+# Contrast is scaled about the mean: mean + k*(img - mean). The noise has mean ~128 and min 1,
+# so any k > 1 drives pixels negative (k=1.5 -> min ~ -63), which breaks the Michelson and
 # staining definitions (both assume non-negative intensities). So we sweep contrast
 # *reduction* only - also the realistic failure direction (charging, low dose, poor stain).
 CONTRAST_KS = [0.25, 0.5, 0.75, 1.0]
@@ -290,7 +311,7 @@ def plot_curtaining(df, examples):
 
 def plot_sharpness(df):
     img = base_image()
-    ys, xs = slice(290, 420), slice(330, 460)          # crop across the bright blob's edge
+    ys, xs = slice(320, 448), slice(320, 448)          # 128-px centre crop
     lo, hi = np.percentile(img[ys, xs], [1, 99])
     fig = plt.figure(figsize=(12, 3.6))
     gs = fig.add_gridspec(1, 2 + len(BLUR_SIGMAS), width_ratios=[2.4, 0.15] + [1] * len(BLUR_SIGMAS))
@@ -326,7 +347,16 @@ def plot_contrast(df):
     plt.close(fig)
 
 
+def save_original_image():
+    """The clean static-noise base image (uint8, before any synthetic defect): a lossless
+    8-bit PNG for viewing and a TIFF with the exact pixel values."""
+    raw = noise_uint8()
+    plt.imsave(os.path.join(OUT, "original_noise.png"), raw, cmap="gray", vmin=0, vmax=255)
+    tifffile.imwrite(os.path.join(OUT, "original_noise.tif"), raw)
+
+
 def write_outputs():
+    save_original_image()
     cdf, examples = run_curtaining_sweep()
     sdf, kdf = run_sharpness_sweep(), run_contrast_sweep()
     plot_curtaining(cdf, examples)
@@ -347,7 +377,7 @@ def write_outputs():
 
 def test_write_outputs():
     write_outputs()
-    for f in ("curtaining_score_vs_amplitude.png", "curtain_mask_overlays.png",
+    for f in ("original_noise.png", "original_noise.tif", "curtaining_score_vs_amplitude.png", "curtain_mask_overlays.png",
               "sharpness_vs_blur.png", "contrast_vs_scale.png", "scores.csv"):
         assert os.path.getsize(os.path.join(OUT, f)) > 0
 
