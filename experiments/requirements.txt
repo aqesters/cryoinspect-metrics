@@ -1,0 +1,11 @@
+# Exact pins resolved in a fresh Python 3.13 venv (2026-12-12).
+# Subset of the repo's top-level requirements.txt that experiments/ actually imports;
+# every pin satisfies that file's >= floor. jupyterlab and napari are intentionally
+# omitted (not used by metrics.py / test_synthetic.py). pytest is the only addition.
+matplotlib==3.11.2
+numpy==2.5.5
+pandas==3.1.2
+scikit-image==0.26.0
+scipy==1.18.1
+tifffile==2026.12.12
+pytest==9.2.0
